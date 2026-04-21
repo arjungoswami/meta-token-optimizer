@@ -85,7 +85,7 @@ class TokenizerEvolver:
 
     def _score_individual(self, wrapper: TokenizerWrapper, corpus: str) -> Individual:
         ids = wrapper.encode(corpus)
-        metrics = compute_entropy_metrics(ids, wrapper.vocab_size, corpus)
+        metrics = compute_entropy_metrics(ids, wrapper.actual_vocab_size, corpus)
         proxy = proxy_score(wrapper)
         score = _composite_score(metrics, proxy)
         return Individual(wrapper=wrapper, score=score, metrics=metrics, proxy=proxy)

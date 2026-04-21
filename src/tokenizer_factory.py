@@ -26,6 +26,12 @@ class TokenizerWrapper:
         self._tok = tok
         self._spm_path = spm_path  # path to .model file for SPM variants
 
+    @property
+    def actual_vocab_size(self) -> int:
+        if self._spm_path is not None:
+            return self._tok.get_piece_size()
+        return self._tok.get_vocab_size()
+
     def encode(self, text: str) -> list[int]:
         if self._spm_path is not None:
             return self._tok.encode(text, out_type=int)
@@ -40,7 +46,7 @@ class TokenizerWrapper:
             self._tok.save(os.path.join(directory, f"{self.name}.json"))
 
     def __repr__(self) -> str:
-        return f"TokenizerWrapper(name={self.name!r}, vocab_size={self.vocab_size})"
+        return f"TokenizerWrapper(name={self.name!r}, vocab_size={self.actual_vocab_size})"
 
 
 def build_bpe(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
@@ -90,10 +96,12 @@ def build_morph_hybrid(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper
 
 
 def build_fsp_unigram(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
-    """Flat Score Pruning variant: train ~10% oversized Unigram, reload at target size.
+    """Unigram LM trained with aggressive internal EM pruning (shrinking_factor=0.85).
 
-    Approximates FSP (arXiv:2512.12641) by training at 110% vocab and re-training
-    at target size — a lightweight proxy for pruning the lowest-EM-score tokens.
+    Approximates the spirit of Flat Score Pruning (arXiv:2512.12641) by increasing
+    SentencePiece's internal pruning aggressiveness during EM training, which
+    preferentially removes low-score pieces and produces a denser vocabulary than
+    the default Unigram LM at the same vocab_size.
     """
     os.makedirs("tokenizers", exist_ok=True)
     prefix = f"tokenizers/spm_fsp_{vocab_size}_{_corpus_hash(corpus)}"
