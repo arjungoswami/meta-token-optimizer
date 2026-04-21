@@ -76,7 +76,7 @@ def run_grid(vocab_sizes_str: str, shrinking_factors_str: str, max_chars: int):
 
 def _make_heatmaps(VS, SF, Z_ll, Z_score) -> plt.Figure:
     plt.close("all")
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
+    fig, ax = plt.subplots(1, 1, figsize=(8, 5))
 
     def _edges(arr):
         arr = np.array(arr, dtype=float)
@@ -89,29 +89,25 @@ def _make_heatmaps(VS, SF, Z_ll, Z_score) -> plt.Figure:
     SF_edges = _edges(SF)
     VS_grid, SF_grid = np.meshgrid(VS_edges, SF_edges)
 
-    def _heatmap(ax, Z, title, cmap, fmt):
-        masked = np.ma.masked_invalid(Z)
-        im = ax.pcolormesh(VS_grid, SF_grid, masked, cmap=cmap, shading="flat")
-        plt.colorbar(im, ax=ax, label=title)
-        ax.set_xlabel("Vocab Size")
-        ax.set_ylabel("Shrinking Factor")
-        ax.set_title(title)
-        ax.set_xticks(VS)
-        ax.set_xticklabels([str(v) for v in VS], rotation=45, ha="right", fontsize=7)
-        ax.set_yticks(SF)
-        for i, sf in enumerate(SF):
-            for j, vs in enumerate(VS):
-                if not np.isnan(Z[i, j]):
-                    ax.text(vs, sf, fmt.format(Z[i, j]),
-                            ha="center", va="center", fontsize=6, color="white")
-
-    _heatmap(ax1, Z_ll,    "Marginal Log-Likelihood (nats/tok) ↑", "viridis", "{:.1f}")
-    _heatmap(ax2, Z_score, "Composite Score ↑",                    "plasma",  "{:.3f}")
+    masked = np.ma.masked_invalid(Z_score)
+    im = ax.pcolormesh(VS_grid, SF_grid, masked, cmap="plasma", shading="flat")
+    plt.colorbar(im, ax=ax, label="Composite Score ↑")
+    ax.set_xlabel("Vocab Size")
+    ax.set_ylabel("Shrinking Factor")
+    ax.set_title("Composite Score")
+    ax.set_xticks(VS)
+    ax.set_xticklabels([str(v) for v in VS], rotation=45, ha="right", fontsize=7)
+    ax.set_yticks(SF)
+    for i, sf in enumerate(SF):
+        for j, vs in enumerate(VS):
+            if not np.isnan(Z_score[i, j]):
+                ax.text(vs, sf, "{:.3f}".format(Z_score[i, j]),
+                        ha="center", va="center", fontsize=6, color="white")
 
     if not np.all(np.isnan(Z_score)):
         best_idx = np.unravel_index(np.nanargmax(Z_score), Z_score.shape)
-        ax2.plot(VS[best_idx[1]], SF[best_idx[0]], "r*", markersize=14, label="optimum")
-        ax2.legend(fontsize=8)
+        ax.plot(VS[best_idx[1]], SF[best_idx[0]], "r*", markersize=14, label="optimum")
+        ax.legend(fontsize=8)
 
     plt.tight_layout()
     return fig
@@ -206,7 +202,7 @@ with gr.Blocks(title="Unigram Tokenizer Optimizer") as demo:
                 label="Corpus size (chars)",
             )
         run_btn   = gr.Button("Run Grid Search", variant="primary")
-        gr.Markdown("### Log-Likelihood and Composite Score Heatmaps")
+        gr.Markdown("### Composite Score Heatmap")
         grid_plot  = gr.Plot(format="png")
         grid_table = gr.DataFrame(label="All grid points (sorted by score)")
         best_md    = gr.Markdown()
