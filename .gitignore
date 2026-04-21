@@ -205,3 +205,7 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+/tokenizers
+.idea/workspace.xml
+.idea/workspace.xml
+data/evolution.db
