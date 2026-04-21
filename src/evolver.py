@@ -16,10 +16,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from tqdm import tqdm
 
-from src.tokenizer_factory import (
-    TokenizerWrapper, VARIANT_BUILDERS,
-    build_bpe, build_unigram, build_morph_hybrid, build_fsp_unigram, build_bbpe,
-)
+from src.tokenizer_factory import TokenizerWrapper, VARIANT_BUILDERS
 from src.entropy_metrics import compute_entropy_metrics
 from src.proxy_evaluator import proxy_score
 
@@ -111,11 +108,8 @@ class TokenizerEvolver:
     def evolve(self, corpus: str, generations: int = 12, population_size: int = 8) -> str:
         print("Building initial population...")
         seed_wrappers = [
-            build_bpe(corpus, self.base_vocab_size),
-            build_unigram(corpus, self.base_vocab_size),
-            build_morph_hybrid(corpus, self.base_vocab_size),
-            build_fsp_unigram(corpus, self.base_vocab_size),
-            build_bbpe(corpus, self.base_vocab_size),
+            VARIANT_BUILDERS[v](corpus, self.base_vocab_size)
+            for v in ["bpe", "unigram", "morph-hybrid", "fsp-unigram", "bbpe"]
         ]
         while len(seed_wrappers) < population_size:
             seed_wrappers.append(self._mutate(corpus))
@@ -140,7 +134,6 @@ class TokenizerEvolver:
 
             new_population = list(elites)
             while len(new_population) < population_size:
-                mutant_corpus = corpus
                 variant = random.choice(list(VARIANT_BUILDERS.keys()))
                 # 50% chance to inherit a top vocab size rather than sample uniformly
                 vocab = (
@@ -148,7 +141,7 @@ class TokenizerEvolver:
                     if random.random() < 0.5
                     else random.choice(VOCAB_SIZES)
                 )
-                w = VARIANT_BUILDERS[variant](mutant_corpus, vocab_size=vocab)
+                w = VARIANT_BUILDERS[variant](corpus, vocab_size=vocab)
                 new_population.append(self._score_individual(w, corpus))
 
             population = new_population

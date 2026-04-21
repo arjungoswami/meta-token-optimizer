@@ -29,7 +29,7 @@ def compute_entropy_metrics(
     # H1: unigram entropy
     counts = Counter(token_ids)
     probs = np.array(list(counts.values()), dtype=np.float64) / n
-    h1 = float(-np.sum(probs * np.log2(probs + 1e-15)))
+    h1 = float(-np.sum(probs * np.log2(probs)))
 
     # H2: conditional bigram entropy  H(t_i | t_{i-1})
     h2 = 0.0

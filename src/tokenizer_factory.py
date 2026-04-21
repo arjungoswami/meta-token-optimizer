@@ -70,7 +70,7 @@ def build_morph_hybrid(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper
     tok = Tokenizer(models.BPE(unk_token="<unk>"))
     tok.pre_tokenizer = pre_tokenizers.Sequence([
         pre_tokenizers.Split(
-            pattern=r"(\\[a-zA-Z]+|[\{\}\[\]\(\)]|\$[^$]+\$)",
+            pattern=r"(\\[a-zA-Z]+|[\{\}\[\]\(\)]|\$[^$\n]{1,200}\$)",
             behavior="isolated",
         ),
         pre_tokenizers.ByteLevel(add_prefix_space=False),
