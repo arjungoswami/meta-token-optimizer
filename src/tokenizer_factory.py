@@ -17,6 +17,24 @@ def _corpus_hash(corpus: str) -> str:
     return hashlib.md5(corpus.encode(), usedforsecurity=False).hexdigest()[:8]
 
 
+def _spm_train(sentences: list[str], prefix: str, vocab_size: int, **kwargs) -> int:
+    """Train SPM, halving vocab_size until it fits the corpus. Returns actual vocab_size used."""
+    import re
+    while vocab_size >= 100:
+        try:
+            spm.SentencePieceTrainer.train(
+                sentence_iterator=iter(sentences),
+                model_prefix=prefix,
+                vocab_size=vocab_size,
+                **kwargs,
+            )
+            return vocab_size
+        except RuntimeError as e:
+            m = re.search(r"set it to a value <= (\d+)", str(e))
+            vocab_size = int(m.group(1)) if m else vocab_size // 2
+    raise RuntimeError("corpus too small for any viable SPM vocabulary")
+
+
 class TokenizerWrapper:
     """Unified interface over HF Tokenizer and SentencePiece Processor."""
 
@@ -65,12 +83,9 @@ def build_unigram(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
     os.makedirs("tokenizers", exist_ok=True)
     prefix = f"tokenizers/spm_unigram_{vocab_size}_{_corpus_hash(corpus)}"
     if not os.path.exists(f"{prefix}.model"):
-        spm.SentencePieceTrainer.train(
-            sentence_iterator=iter(corpus.split("\n")),
-            model_prefix=prefix,
-            vocab_size=vocab_size,
-            model_type="unigram",
-            character_coverage=0.9995,
+        vocab_size = _spm_train(
+            corpus.split("\n"), prefix, vocab_size,
+            model_type="unigram", character_coverage=0.9995,
         )
     sp = spm.SentencePieceProcessor(model_file=f"{prefix}.model")
     return TokenizerWrapper("unigram", vocab_size, sp, spm_path=f"{prefix}.model")
@@ -106,13 +121,10 @@ def build_fsp_unigram(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
     os.makedirs("tokenizers", exist_ok=True)
     prefix = f"tokenizers/spm_fsp_{vocab_size}_{_corpus_hash(corpus)}"
     if not os.path.exists(f"{prefix}.model"):
-        spm.SentencePieceTrainer.train(
-            sentence_iterator=iter(corpus.split("\n")),
-            model_prefix=prefix,
-            vocab_size=vocab_size,
-            model_type="unigram",
-            character_coverage=0.9995,
-            shrinking_factor=0.85,   # SPM's internal Unigram pruning knob
+        vocab_size = _spm_train(
+            corpus.split("\n"), prefix, vocab_size,
+            model_type="unigram", character_coverage=0.9995,
+            shrinking_factor=0.85,
         )
     sp = spm.SentencePieceProcessor(model_file=f"{prefix}.model")
     return TokenizerWrapper("fsp-unigram", vocab_size, sp, spm_path=f"{prefix}.model")
