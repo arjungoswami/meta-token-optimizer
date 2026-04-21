@@ -28,6 +28,8 @@ BPE and SentencePiece still dominate, but entropy critiques are mounting (tokens
 ## Quick start
 
 ```bash
+python -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
 # Step 1: download corpus (runs once, ~few minutes)
