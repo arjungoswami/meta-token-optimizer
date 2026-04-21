@@ -21,10 +21,15 @@ def compute_entropy_metrics(
 ) -> dict[str, float]:
     n = len(token_ids)
     if n == 0:
-        return {k: 0.0 for k in (
-            "H1_unigram_bits", "H2_conditional_bits", "bits_per_token",
-            "chars_per_token", "compression_ratio", "capacity_utilization", "token_count"
-        )}
+        return {
+            "H1_unigram_bits": 0.0,
+            "H2_conditional_bits": 0.0,
+            "bits_per_token": 0.0,
+            "chars_per_token": 0.0,
+            "compression_ratio": 0.0,
+            "capacity_utilization": 0.0,
+            "token_count": 0,
+        }
 
     # H1: unigram entropy
     counts = Counter(token_ids)
@@ -38,7 +43,7 @@ def compute_entropy_metrics(
         for (a, b), cnt_ab in bigram_counts.items():
             p_ab = cnt_ab / (n - 1)
             p_a = counts[a] / n
-            h2 -= p_ab * np.log2(p_ab / (p_a + 1e-15) + 1e-15)
+            h2 -= p_ab * np.log2(p_ab / p_a)
         h2 = float(h2)
 
     chars_per_token = len(source_text) / n

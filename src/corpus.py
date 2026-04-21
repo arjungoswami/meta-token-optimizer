@@ -1,6 +1,5 @@
 from datasets import load_dataset
 import os
-import re
 
 CORPUS_PATH = "data/scientific_corpus.txt"
 
@@ -9,9 +8,6 @@ def _extract_text(ex: dict) -> str:
     parts = []
     if ex.get("abstract"):
         parts.append(f"ABSTRACT: {ex['abstract']}")
-    equations = re.findall(r"\$[^$\n]{1,200}\$", ex.get("abstract", ""))
-    if equations:
-        parts.append("EQUATIONS: " + "  ".join(equations))
     if ex.get("comments"):
         parts.append(f"NOTES: {ex['comments']}")
     return "\n".join(parts)

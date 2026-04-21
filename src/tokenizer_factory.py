@@ -7,9 +7,14 @@ evolver can treat every variant identically.
 """
 
 from __future__ import annotations
+import hashlib
 import os
 from tokenizers import Tokenizer, models, trainers, pre_tokenizers
 import sentencepiece as spm
+
+
+def _corpus_hash(corpus: str) -> str:
+    return hashlib.md5(corpus.encode(), usedforsecurity=False).hexdigest()[:8]
 
 
 class TokenizerWrapper:
@@ -52,7 +57,7 @@ def build_bpe(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
 
 def build_unigram(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
     os.makedirs("tokenizers", exist_ok=True)
-    prefix = f"tokenizers/spm_unigram_{vocab_size}"
+    prefix = f"tokenizers/spm_unigram_{vocab_size}_{_corpus_hash(corpus)}"
     if not os.path.exists(f"{prefix}.model"):
         spm.SentencePieceTrainer.train(
             sentence_iterator=iter(corpus.split("\n")),
@@ -91,7 +96,7 @@ def build_fsp_unigram(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
     at target size — a lightweight proxy for pruning the lowest-EM-score tokens.
     """
     os.makedirs("tokenizers", exist_ok=True)
-    prefix = f"tokenizers/spm_fsp_{vocab_size}"
+    prefix = f"tokenizers/spm_fsp_{vocab_size}_{_corpus_hash(corpus)}"
     if not os.path.exists(f"{prefix}.model"):
         spm.SentencePieceTrainer.train(
             sentence_iterator=iter(corpus.split("\n")),

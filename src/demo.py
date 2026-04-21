@@ -32,14 +32,24 @@ def run_evolution(gens: int, pop: int, vocab_size: int):
     evolver.evolve(corpus, generations=int(gens), population_size=int(pop))
     _last_evolver = evolver
 
-    df = pd.read_sql("SELECT * FROM generations", evolver.conn)
+    df = pd.read_sql(
+        "SELECT * FROM generations WHERE run_id = ?",
+        evolver.conn,
+        params=(evolver.run_id,),
+    )
 
+    plt.close("all")
     fig, axes = plt.subplots(1, 3, figsize=(15, 4))
     palette = plt.cm.tab10.colors
     variants = df["variant"].unique().tolist()
 
     for i, variant in enumerate(variants):
-        sub = df[df["variant"] == variant].groupby("gen").mean(numeric_only=True).reset_index()
+        sub = (
+            df[df["variant"] == variant][["gen", "h1", "chars_per_token", "capacity_util"]]
+            .groupby("gen")
+            .mean()
+            .reset_index()
+        )
         c = palette[i % len(palette)]
         axes[0].plot(sub["gen"], sub["h1"], label=variant, color=c, marker="o", markersize=4)
         axes[1].plot(sub["gen"], sub["chars_per_token"], label=variant, color=c, marker="o", markersize=4)

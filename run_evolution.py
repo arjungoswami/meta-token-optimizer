@@ -11,6 +11,11 @@ if __name__ == "__main__":
     parser.add_argument("--max_chars",   type=int, default=1_000_000)
     args = parser.parse_args()
 
+    if args.generations < 2:
+        parser.error("--generations must be >= 2 (gen 0 = seed, gens 1..N-1 = selection)")
+    if args.pop < 3:
+        parser.error("--pop must be >= 3 (minimum for at least one mutant per generation)")
+
     corpus = load_corpus(max_chars=args.max_chars)
     evolver = TokenizerEvolver(vocab_size=args.vocab_size)
     best_path = evolver.evolve(
