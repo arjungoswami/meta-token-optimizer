@@ -5,12 +5,7 @@ torch>=2.6
 sentencepiece
 datasets
 gradio
-langgraph
-langchain
 pandas
 numpy
 matplotlib
-seaborn
-sqlalchemy
-mlflow
 tqdm
