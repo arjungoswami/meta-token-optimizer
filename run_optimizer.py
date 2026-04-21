@@ -14,7 +14,7 @@ if __name__ == "__main__":
         default=DEFAULT_SHRINKING_FACTORS,
         help="Shrinking factors (pruning rate per EM iteration) to evaluate",
     )
-    parser.add_argument("--max_chars", type=int, default=1_000_000)
+    parser.add_argument("--max_chars", type=int, default=5_000_000)
     args = parser.parse_args()
 
     corpus    = load_corpus(max_chars=args.max_chars)

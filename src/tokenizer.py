@@ -18,6 +18,9 @@ def _corpus_hash(corpus: str) -> str:
     return hashlib.md5(corpus.encode(), usedforsecurity=False).hexdigest()[:8]
 
 
+_MAX_TRAIN_SENTENCES = 10_000_000  # effectively uncapped — uses all corpus sentences
+
+
 def _safe_train(sentences: list[str], prefix: str, vocab_size: int, **kwargs) -> int:
     """Train SPM, reducing vocab_size if the corpus is too small. Returns actual size used."""
     while vocab_size >= 100:
@@ -26,6 +29,8 @@ def _safe_train(sentences: list[str], prefix: str, vocab_size: int, **kwargs) ->
                 sentence_iterator=iter(sentences),
                 model_prefix=prefix,
                 vocab_size=vocab_size,
+                input_sentence_size=_MAX_TRAIN_SENTENCES,
+                shuffle_input_sentence=True,
                 **kwargs,
             )
             return vocab_size

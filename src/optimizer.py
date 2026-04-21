@@ -90,9 +90,9 @@ class UnigramOptimizer:
     def run(
         self,
         corpus: str,
-        vocab_sizes: list[int]       = DEFAULT_VOCAB_SIZES,
+        vocab_sizes: list[int]         = DEFAULT_VOCAB_SIZES,
         shrinking_factors: list[float] = DEFAULT_SHRINKING_FACTORS,
-        valid_corpus: str            = "",
+        valid_corpus: str              = "",
     ) -> None:
         """
         Evaluate every (vocab_size, shrinking_factor) combination.

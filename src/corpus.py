@@ -5,11 +5,11 @@ CORPUS_PATH = "data/corpus.txt"
 VALID_PATH  = "data/corpus_valid.txt"
 
 
-def load_corpus(max_chars: int = 1_000_000) -> str:
+def load_corpus(max_chars: int = 5_000_000) -> str:
     os.makedirs("data", exist_ok=True)
     if not os.path.exists(CORPUS_PATH):
         print("Downloading arXiv scientific corpus (runs once)...")
-        ds = load_dataset("ccdv/arxiv-summarization", split="train[:5%]")
+        ds = load_dataset("ccdv/arxiv-summarization", split="train[:20%]")
         text = "\n\n".join(
             "\n".join(p for p in [ex.get("abstract"), ex.get("article")] if p)
             for ex in ds
