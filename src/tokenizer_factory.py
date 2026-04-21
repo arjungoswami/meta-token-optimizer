@@ -100,11 +100,12 @@ def build_unigram(
     vocab_size: int = 16384,
     character_coverage: float = 0.9995,
     shrinking_factor: float = 0.75,
+    language: str = "en",
 ) -> TokenizerWrapper:
     os.makedirs("tokenizers", exist_ok=True)
     cov_tag = f"{character_coverage:.4f}".replace("0.", "")
     sf_tag  = f"{shrinking_factor:.2f}".replace("0.", "")
-    prefix = f"tokenizers/spm_unigram_{vocab_size}_{cov_tag}_{sf_tag}_{_corpus_hash(corpus)}"
+    prefix = f"tokenizers/spm_unigram_{language}_{vocab_size}_{cov_tag}_{sf_tag}_{_corpus_hash(corpus)}"
     if not os.path.exists(f"{prefix}.model"):
         vocab_size = _spm_train(
             corpus.split("\n"), prefix, vocab_size,
@@ -151,12 +152,13 @@ def build_fsp_unigram(
     vocab_size: int = 16384,
     character_coverage: float = 0.9995,
     shrinking_factor: float = 0.85,
+    language: str = "en",
 ) -> TokenizerWrapper:
     """Unigram LM with aggressive EM pruning (FSP approximation, arXiv:2512.12641)."""
     os.makedirs("tokenizers", exist_ok=True)
     cov_tag = f"{character_coverage:.4f}".replace("0.", "")
     sf_tag  = f"{shrinking_factor:.2f}".replace("0.", "")
-    prefix = f"tokenizers/spm_fsp_{vocab_size}_{cov_tag}_{sf_tag}_{_corpus_hash(corpus)}"
+    prefix = f"tokenizers/spm_fsp_{language}_{vocab_size}_{cov_tag}_{sf_tag}_{_corpus_hash(corpus)}"
     if not os.path.exists(f"{prefix}.model"):
         vocab_size = _spm_train(
             corpus.split("\n"), prefix, vocab_size,

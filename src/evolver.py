@@ -28,13 +28,27 @@ MIN_FREQUENCIES    = [1, 2, 3, 5]
 CHAR_COVERAGES     = [0.9990, 0.9995, 0.9998, 0.9999]
 SHRINKING_FACTORS  = [0.70, 0.75, 0.80, 0.85, 0.90, 0.95]
 
-# Which extra kwargs each variant accepts
+# morph-hybrid pre-segments on LaTeX patterns — irrelevant for Chinese
+VARIANTS_BY_LANGUAGE = {
+    "en": list(VARIANT_BUILDERS.keys()),
+    "zh": [v for v in VARIANT_BUILDERS.keys() if v != "morph-hybrid"],
+}
+
 _VARIANT_HYPERPARAM_KEYS = {
     "bpe":          ["min_frequency"],
     "bbpe":         ["min_frequency"],
     "morph-hybrid": ["min_frequency"],
     "unigram":      ["character_coverage", "shrinking_factor"],
     "fsp-unigram":  ["character_coverage", "shrinking_factor"],
+}
+
+# Language-specific normalization ceilings for the composite score.
+# English scientific: chars/token typically peaks ~7, H₁ ceiling ~14 bits.
+# Chinese: chars/token typically peaks ~4 (Chinese chars carry more meaning),
+# H₁ ceiling remains ~14 bits (same theoretical max for a 16k vocab).
+_NORM = {
+    "en": {"h1": 14.0, "cpt": 7.0},
+    "zh": {"h1": 14.0, "cpt": 4.0},
 }
 
 
@@ -51,7 +65,6 @@ def _sample_hyperparams(variant: str) -> dict:
 
 
 def _bias_hyperparams(variant: str, elites: list) -> dict:
-    """50% chance: inherit a hyperparam value from a high-scoring elite of any type."""
     keys = _VARIANT_HYPERPARAM_KEYS[variant]
     hp = {}
     elite_hps = [e.wrapper.hyperparams for e in elites if e.wrapper.hyperparams]
@@ -77,19 +90,12 @@ class Individual:
     proxy: dict = field(default_factory=dict)
 
 
-def _composite_score(metrics: dict, proxy: dict) -> float:
-    """
-    Weighted objective over information-theoretic + proxy signals.
-
-    H₁ normalised to [0,1] assuming ceiling ~14 bits for 16k vocab.
-    chars/token normalised to [0,1] assuming typical range 3–7.
-    capacity_utilization already in [0,1].
-    proxy_chars_per_token normalised similarly.
-    """
-    h1_norm = min(metrics["H1_unigram_bits"] / 14.0, 1.0)
-    cpt_norm = min(metrics["chars_per_token"] / 7.0, 1.0)
-    cap_util = metrics["capacity_utilization"]
-    proxy_cpt = min(proxy["proxy_chars_per_token"] / 7.0, 1.0)
+def _composite_score(metrics: dict, proxy: dict, language: str = "en") -> float:
+    norm = _NORM.get(language, _NORM["en"])
+    h1_norm   = min(metrics["H1_unigram_bits"] / norm["h1"], 1.0)
+    cpt_norm  = min(metrics["chars_per_token"]  / norm["cpt"], 1.0)
+    cap_util  = metrics["capacity_utilization"]
+    proxy_cpt = min(proxy["proxy_chars_per_token"] / norm["cpt"], 1.0)
 
     return (
         0.35 * h1_norm
@@ -100,8 +106,9 @@ def _composite_score(metrics: dict, proxy: dict) -> float:
 
 
 class TokenizerEvolver:
-    def __init__(self, vocab_size: int = 16384):
+    def __init__(self, vocab_size: int = 16384, language: str = "en"):
         self.base_vocab_size = vocab_size
+        self.language = language
         os.makedirs("data", exist_ok=True)
         self.conn = sqlite3.connect("data/evolution.db")
         self.run_id: int = time.time_ns()
@@ -135,18 +142,22 @@ class TokenizerEvolver:
     def _score_individual(self, wrapper: TokenizerWrapper, corpus: str) -> Individual:
         ids = wrapper.encode(corpus)
         metrics = compute_entropy_metrics(ids, wrapper.actual_vocab_size, corpus)
-        proxy = proxy_score(wrapper)
-        score = _composite_score(metrics, proxy)
+        proxy = proxy_score(wrapper, language=self.language)
+        score = _composite_score(metrics, proxy, language=self.language)
         return Individual(wrapper=wrapper, score=score, metrics=metrics, proxy=proxy)
 
     def _build_mutant(self, corpus: str, elites: list | None = None) -> TokenizerWrapper:
-        variant = random.choice(list(VARIANT_BUILDERS.keys()))
+        variants = VARIANTS_BY_LANGUAGE[self.language]
+        variant = random.choice(variants)
         vocab = (
             random.choice([e.wrapper.vocab_size for e in elites])
             if elites and random.random() < 0.5
             else random.choice(VOCAB_SIZES)
         )
         hp = _bias_hyperparams(variant, elites) if elites else _sample_hyperparams(variant)
+        # Pass language to SPM builders for cache key disambiguation
+        if variant in ("unigram", "fsp-unigram"):
+            hp["language"] = self.language
         return VARIANT_BUILDERS[variant](corpus, vocab_size=vocab, **hp)
 
     def _persist(self, gen: int, ind: Individual) -> None:
@@ -176,12 +187,13 @@ class TokenizerEvolver:
         if population_size < 3:
             raise ValueError("population_size must be >= 3 (minimum for at least one mutant per generation)")
 
-        # Gen 0: one of each named variant at base vocab_size with default hyperparams
+        variants = VARIANTS_BY_LANGUAGE[self.language]
+
         print("Building initial population (gen 0)...")
-        named = ["bpe", "unigram", "morph-hybrid", "fsp-unigram", "bbpe"]
         seed_wrappers = [
-            VARIANT_BUILDERS[v](corpus, self.base_vocab_size)
-            for v in named[:population_size]
+            VARIANT_BUILDERS[v](corpus, self.base_vocab_size,
+                                **{"language": self.language} if v in ("unigram", "fsp-unigram") else {})
+            for v in variants[:population_size]
         ]
         while len(seed_wrappers) < population_size:
             seed_wrappers.append(self._build_mutant(corpus))
@@ -191,7 +203,6 @@ class TokenizerEvolver:
             for w in tqdm(seed_wrappers, desc="  Gen 0")
         ]
 
-        # Gens 1..generations-1: select elites, fill with biased mutants
         for gen in range(1, generations):
             print(f"\nGeneration {gen + 1}/{generations}")
             population.sort(key=lambda x: x.score, reverse=True)

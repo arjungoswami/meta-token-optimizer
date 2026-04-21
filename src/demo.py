@@ -19,7 +19,7 @@ from src.entropy_metrics import compute_entropy_metrics
 from src.evolver import TokenizerEvolver
 from src.injector import inject
 from src.tokenizer_factory import VARIANT_BUILDERS
-from src.proxy_evaluator import PROXY_TEXT
+from src.proxy_evaluator import PROXY_TEXT, PROXY_TEXT_ZH, PROXY_TEXTS
 
 _last_evolver: TokenizerEvolver | None = None
 
@@ -30,7 +30,7 @@ def run_evolution(gens: int, pop: int, vocab_size: int, language: str):
     global _last_evolver
     lang_code = "zh" if language.startswith("Chinese") else "en"
     corpus = load_corpus(language=lang_code)
-    evolver = TokenizerEvolver(vocab_size=int(vocab_size))
+    evolver = TokenizerEvolver(vocab_size=int(vocab_size), language=lang_code)
     evolver.evolve(corpus, generations=int(gens), population_size=int(pop))
     _last_evolver = evolver
 
@@ -88,7 +88,8 @@ def run_evolution(gens: int, pop: int, vocab_size: int, language: str):
         + (f" | {hp_str}" if hp_str else "")
     ) if best else "No result yet."
 
-    return fig, summary, best_summary
+    # Lock the language selector now that a run has completed
+    return fig, summary, best_summary, gr.Radio(interactive=False)
 
 
 # ── Tab 2: Comparison ─────────────────────────────────────────────────────────
@@ -96,10 +97,14 @@ def run_evolution(gens: int, pop: int, vocab_size: int, language: str):
 def compare_tokenizers(user_text: str, vocab_size: int, language: str):
     lang_code = "zh" if language.startswith("Chinese") else "en"
     corpus = load_corpus(language=lang_code)
+    # morph-hybrid pre-segments on LaTeX patterns — skip for Chinese
+    builders = {k: v for k, v in VARIANT_BUILDERS.items()
+                if not (lang_code == "zh" and k == "morph-hybrid")}
     rows = []
-    for name, builder in VARIANT_BUILDERS.items():
+    for name, builder in builders.items():
         try:
-            w = builder(corpus, vocab_size=int(vocab_size))
+            w = builder(corpus, vocab_size=int(vocab_size),
+                        **{"language": lang_code} if name in ("unigram", "fsp-unigram") else {})
             ids = w.encode(user_text)
             m = compute_entropy_metrics(ids, w.actual_vocab_size, user_text)
             rows.append({
@@ -139,39 +144,45 @@ with gr.Blocks(title="Meta-Token Optimizer") as demo:
         "Evolving tokenizers for maximal information density on scientific corpora."
     )
 
+    lang_selector = gr.Radio(
+        ["English (arXiv)", "Chinese (Wikipedia)"],
+        value="English (arXiv)",
+        label="Corpus Language — fixed for the session once evolution starts",
+    )
+
     with gr.Tab("Evolution"):
         with gr.Row():
             gens  = gr.Slider(2, 20, value=12, step=1,   label="Generations")
             pop   = gr.Slider(4, 16, value=8,  step=1,   label="Population Size")
             vocab = gr.Slider(8192, 32768, value=16384, step=4096, label="Base Vocab Size")
-        evo_lang = gr.Radio(
-            ["English (arXiv)", "Chinese (Wikipedia)"],
-            value="English (arXiv)",
-            label="Corpus Language",
-        )
-        run_btn  = gr.Button("Run Evolution", variant="primary")
+        run_btn   = gr.Button("Run Evolution", variant="primary")
         gr.Markdown("### Entropy Metrics Across Generations")
-        evo_plot = gr.Plot(format="png")
+        evo_plot  = gr.Plot(format="png")
         evo_table = gr.DataFrame(label="Best Score per Variant")
-        best_md  = gr.Markdown()
-        run_btn.click(run_evolution, [gens, pop, vocab, evo_lang], [evo_plot, evo_table, best_md])
+        best_md   = gr.Markdown()
+        run_btn.click(
+            run_evolution,
+            [gens, pop, vocab, lang_selector],
+            [evo_plot, evo_table, best_md, lang_selector],
+        )
 
     with gr.Tab("Token Comparison"):
-        cmp_text  = gr.Textbox(
+        cmp_text = gr.Textbox(
             value=PROXY_TEXT,
             label="Text to tokenize",
             lines=6,
         )
-        with gr.Row():
-            cmp_vocab = gr.Slider(8192, 32768, value=16384, step=4096, label="Vocab Size")
-            cmp_lang  = gr.Radio(
-                ["English (arXiv)", "Chinese (Wikipedia)"],
-                value="English (arXiv)",
-                label="Training Corpus",
-            )
+        cmp_vocab = gr.Slider(8192, 32768, value=16384, step=4096, label="Vocab Size")
         cmp_btn   = gr.Button("Compare All Variants")
         cmp_table = gr.DataFrame(label="Token counts per variant")
-        cmp_btn.click(compare_tokenizers, [cmp_text, cmp_vocab, cmp_lang], cmp_table)
+        cmp_btn.click(compare_tokenizers, [cmp_text, cmp_vocab, lang_selector], cmp_table)
+
+        # Update default comparison text when language changes
+        lang_selector.change(
+            fn=lambda lang: PROXY_TEXTS["zh" if lang.startswith("Chinese") else "en"],
+            inputs=lang_selector,
+            outputs=cmp_text,
+        )
 
     with gr.Tab("Inject Best"):
         gr.Markdown(
