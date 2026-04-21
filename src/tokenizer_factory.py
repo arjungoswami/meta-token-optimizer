@@ -38,11 +38,19 @@ def _spm_train(sentences: list[str], prefix: str, vocab_size: int, **kwargs) -> 
 class TokenizerWrapper:
     """Unified interface over HF Tokenizer and SentencePiece Processor."""
 
-    def __init__(self, name: str, vocab_size: int, tok, spm_path: str | None = None):
+    def __init__(
+        self,
+        name: str,
+        vocab_size: int,
+        tok,
+        spm_path: str | None = None,
+        hyperparams: dict | None = None,
+    ):
         self.name = name
         self.vocab_size = vocab_size
         self._tok = tok
-        self._spm_path = spm_path  # path to .model file for SPM variants
+        self._spm_path = spm_path
+        self.hyperparams: dict = hyperparams or {}
 
     @property
     def actual_vocab_size(self) -> int:
@@ -67,31 +75,55 @@ class TokenizerWrapper:
         return f"TokenizerWrapper(name={self.name!r}, vocab_size={self.actual_vocab_size})"
 
 
-def build_bpe(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
+def build_bpe(
+    corpus: str,
+    vocab_size: int = 16384,
+    min_frequency: int = 1,
+) -> TokenizerWrapper:
     tok = Tokenizer(models.BPE(unk_token="<unk>"))
     tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
     trainer = trainers.BpeTrainer(
         vocab_size=vocab_size,
+        min_frequency=min_frequency,
         special_tokens=["<unk>", "<s>", "</s>"],
         show_progress=False,
     )
     tok.train_from_iterator([corpus], trainer=trainer)
-    return TokenizerWrapper("bpe", vocab_size, tok)
+    return TokenizerWrapper(
+        "bpe", vocab_size, tok,
+        hyperparams={"min_frequency": min_frequency},
+    )
 
 
-def build_unigram(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
+def build_unigram(
+    corpus: str,
+    vocab_size: int = 16384,
+    character_coverage: float = 0.9995,
+    shrinking_factor: float = 0.75,
+) -> TokenizerWrapper:
     os.makedirs("tokenizers", exist_ok=True)
-    prefix = f"tokenizers/spm_unigram_{vocab_size}_{_corpus_hash(corpus)}"
+    cov_tag = f"{character_coverage:.4f}".replace("0.", "")
+    sf_tag  = f"{shrinking_factor:.2f}".replace("0.", "")
+    prefix = f"tokenizers/spm_unigram_{vocab_size}_{cov_tag}_{sf_tag}_{_corpus_hash(corpus)}"
     if not os.path.exists(f"{prefix}.model"):
         vocab_size = _spm_train(
             corpus.split("\n"), prefix, vocab_size,
-            model_type="unigram", character_coverage=0.9995,
+            model_type="unigram",
+            character_coverage=character_coverage,
+            shrinking_factor=shrinking_factor,
         )
     sp = spm.SentencePieceProcessor(model_file=f"{prefix}.model")
-    return TokenizerWrapper("unigram", vocab_size, sp, spm_path=f"{prefix}.model")
+    return TokenizerWrapper(
+        "unigram", vocab_size, sp, spm_path=f"{prefix}.model",
+        hyperparams={"character_coverage": character_coverage, "shrinking_factor": shrinking_factor},
+    )
 
 
-def build_morph_hybrid(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
+def build_morph_hybrid(
+    corpus: str,
+    vocab_size: int = 16384,
+    min_frequency: int = 1,
+) -> TokenizerWrapper:
     r"""BPE with LaTeX/math-aware pre-segmentation (isolates \commands and brackets)."""
     tok = Tokenizer(models.BPE(unk_token="<unk>"))
     tok.pre_tokenizer = pre_tokenizers.Sequence([
@@ -103,44 +135,61 @@ def build_morph_hybrid(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper
     ])
     trainer = trainers.BpeTrainer(
         vocab_size=vocab_size,
+        min_frequency=min_frequency,
         special_tokens=["<unk>", "<s>", "</s>"],
         show_progress=False,
     )
     tok.train_from_iterator([corpus], trainer=trainer)
-    return TokenizerWrapper("morph-hybrid", vocab_size, tok)
+    return TokenizerWrapper(
+        "morph-hybrid", vocab_size, tok,
+        hyperparams={"min_frequency": min_frequency},
+    )
 
 
-def build_fsp_unigram(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
-    """Unigram LM trained with aggressive internal EM pruning (shrinking_factor=0.85).
-
-    Approximates the spirit of Flat Score Pruning (arXiv:2512.12641) by increasing
-    SentencePiece's internal pruning aggressiveness during EM training, which
-    preferentially removes low-score pieces and produces a denser vocabulary than
-    the default Unigram LM at the same vocab_size.
-    """
+def build_fsp_unigram(
+    corpus: str,
+    vocab_size: int = 16384,
+    character_coverage: float = 0.9995,
+    shrinking_factor: float = 0.85,
+) -> TokenizerWrapper:
+    """Unigram LM with aggressive EM pruning (FSP approximation, arXiv:2512.12641)."""
     os.makedirs("tokenizers", exist_ok=True)
-    prefix = f"tokenizers/spm_fsp_{vocab_size}_{_corpus_hash(corpus)}"
+    cov_tag = f"{character_coverage:.4f}".replace("0.", "")
+    sf_tag  = f"{shrinking_factor:.2f}".replace("0.", "")
+    prefix = f"tokenizers/spm_fsp_{vocab_size}_{cov_tag}_{sf_tag}_{_corpus_hash(corpus)}"
     if not os.path.exists(f"{prefix}.model"):
         vocab_size = _spm_train(
             corpus.split("\n"), prefix, vocab_size,
-            model_type="unigram", character_coverage=0.9995,
-            shrinking_factor=0.85,
+            model_type="unigram",
+            character_coverage=character_coverage,
+            shrinking_factor=shrinking_factor,
         )
     sp = spm.SentencePieceProcessor(model_file=f"{prefix}.model")
-    return TokenizerWrapper("fsp-unigram", vocab_size, sp, spm_path=f"{prefix}.model")
+    return TokenizerWrapper(
+        "fsp-unigram", vocab_size, sp, spm_path=f"{prefix}.model",
+        hyperparams={"character_coverage": character_coverage, "shrinking_factor": shrinking_factor},
+    )
 
 
-def build_bbpe(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
+def build_bbpe(
+    corpus: str,
+    vocab_size: int = 16384,
+    min_frequency: int = 1,
+) -> TokenizerWrapper:
     """Byte-level BPE — same paradigm as GPT-2/RoBERTa, no unknown tokens."""
     tok = Tokenizer(models.BPE())
     tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=True)
     trainer = trainers.BpeTrainer(
         vocab_size=vocab_size,
+        min_frequency=min_frequency,
         special_tokens=["<s>", "</s>"],
         show_progress=False,
     )
     tok.train_from_iterator([corpus], trainer=trainer)
-    return TokenizerWrapper("bbpe", vocab_size, tok)
+    return TokenizerWrapper(
+        "bbpe", vocab_size, tok,
+        hyperparams={"min_frequency": min_frequency},
+    )
 
 
 VARIANT_BUILDERS = {

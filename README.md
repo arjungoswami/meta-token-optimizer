@@ -32,7 +32,7 @@ python -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-# Step 1: download corpus (runs once, ~few minutes — uses ccdv/arxiv-summarization from HuggingFace)
+# Step 1: download corpus (runs once, ~few minutes — uses wikimedia/wikipedia from HuggingFace)
 python -c "from src.corpus import load_corpus; load_corpus()"
 
 # Step 2: run evolution
