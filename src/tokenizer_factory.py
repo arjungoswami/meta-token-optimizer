@@ -77,7 +77,7 @@ def build_unigram(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
 
 
 def build_morph_hybrid(corpus: str, vocab_size: int = 16384) -> TokenizerWrapper:
-    """BPE with LaTeX/math-aware pre-segmentation (isolates \commands and brackets)."""
+    r"""BPE with LaTeX/math-aware pre-segmentation (isolates \commands and brackets)."""
     tok = Tokenizer(models.BPE(unk_token="<unk>"))
     tok.pre_tokenizer = pre_tokenizers.Sequence([
         pre_tokenizers.Split(

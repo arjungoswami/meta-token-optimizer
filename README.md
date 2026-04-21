@@ -32,14 +32,14 @@ python -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-# Step 1: download corpus (runs once, ~few minutes)
+# Step 1: download corpus (runs once, ~few minutes — uses ccdv/arxiv-summarization from HuggingFace)
 python -c "from src.corpus import load_corpus; load_corpus()"
 
 # Step 2: run evolution
 python run_evolution.py --generations 12 --pop 8 --vocab_size 16384
 
 # Step 3: launch dashboard
-python src/demo.py
+python -m src.demo
 ```
 
 ## CLI options
