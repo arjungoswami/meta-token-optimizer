@@ -1,11 +1,11 @@
+sentencepiece>=0.2.0
+datasets>=2.18.0
+numpy>=1.26.0
+gradio>=4.0.0
+matplotlib>=3.8.0
+pandas>=2.1.0
+tqdm>=4.66.0
 huggingface_hub
-tokenizers>=0.21
-transformers>=4.49
-torch>=2.6
-sentencepiece
-datasets
-gradio
-pandas
-numpy
-matplotlib
-tqdm
+# Optional — only needed when USE_PROXY_MODEL=True in src/proxy_model.py
+# torch>=2.2.0
+# transformers>=4.40.0

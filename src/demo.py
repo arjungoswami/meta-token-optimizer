@@ -1,197 +1,202 @@
 """
-Gradio dashboard for the Meta-Token Optimizer.
+Gradio dashboard for the Unigram Tokenizer Optimizer.
 
 Tabs:
-  1. Evolution — run the evolver and watch entropy metrics across generations.
-  2. Comparison — side-by-side token counts on custom text for each variant.
-  3. Injector — save the best tokenizer with provenance manifest.
+  1. Grid Search  — run the 2D optimizer and inspect heatmaps.
+  2. Inspect Point — tokenize custom text at a specific (vocab_size, sf) point.
 """
 
 from __future__ import annotations
 import pandas as pd
+import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import gradio as gr
 
 from src.corpus import load_corpus
-from src.entropy_metrics import compute_entropy_metrics
-from src.evolver import TokenizerEvolver
-from src.injector import inject
-from src.tokenizer_factory import VARIANT_BUILDERS
-from src.proxy_evaluator import PROXY_TEXT, PROXY_TEXT_ZH, PROXY_TEXTS
+from src.tokenizer import build_unigram
+from src.metrics import compute_metrics, composite_score
+from src.optimizer import (
+    UnigramOptimizer,
+    DEFAULT_VOCAB_SIZES,
+    DEFAULT_SHRINKING_FACTORS,
+)
 
-_last_evolver: TokenizerEvolver | None = None
+_last_optimizer: UnigramOptimizer | None = None
+_last_vocab_sizes: list[int] = DEFAULT_VOCAB_SIZES
+_last_shrinking_factors: list[float] = DEFAULT_SHRINKING_FACTORS
 
 
-# ── Tab 1: Evolution ──────────────────────────────────────────────────────────
+# ── Tab 1: Grid Search ────────────────────────────────────────────────────────
 
-def run_evolution(gens: int, pop: int, vocab_size: int, language: str):
-    global _last_evolver
-    lang_code = "zh" if language.startswith("Chinese") else "en"
-    corpus = load_corpus(language=lang_code)
-    evolver = TokenizerEvolver(vocab_size=int(vocab_size), language=lang_code)
-    evolver.evolve(corpus, generations=int(gens), population_size=int(pop))
-    _last_evolver = evolver
+def run_grid(vocab_sizes_str: str, shrinking_factors_str: str, max_chars: int):
+    global _last_optimizer, _last_vocab_sizes, _last_shrinking_factors
 
-    df = pd.read_sql(
-        "SELECT * FROM generations WHERE run_id = ?",
-        evolver.conn,
-        params=(evolver.run_id,),
-    )
+    vocab_sizes       = sorted(set(int(v.strip())   for v in vocab_sizes_str.split(",")))
+    shrinking_factors = sorted(set(float(v.strip()) for v in shrinking_factors_str.split(",")))
 
+    corpus    = load_corpus(max_chars=int(max_chars))
+    optimizer = UnigramOptimizer()
+    optimizer.run(corpus, vocab_sizes=vocab_sizes, shrinking_factors=shrinking_factors)
+
+    _last_optimizer       = optimizer
+    _last_vocab_sizes     = vocab_sizes
+    _last_shrinking_factors = shrinking_factors
+
+    VS, SF, Z_ll, Z_score = optimizer.grid_arrays(vocab_sizes, shrinking_factors)
+    fig = _make_heatmaps(VS, SF, Z_ll, Z_score)
+
+    rows = [
+        {
+            "Vocab Size":       p.vocab_size,
+            "Shrinking Factor": p.shrinking_factor,
+            "Score":            round(p.score, 4),
+            "H₁ (bits)":        p.metrics["h1_bits"],
+            "Chars/Token":      p.metrics["chars_per_token"],
+            "Capacity η":       p.metrics["capacity_utilization"],
+            "MLL (nats/tok)":   p.metrics["marginal_log_likelihood"],
+            "STR":              p.metrics["single_token_retention"],
+        }
+        for p in sorted(optimizer.results, key=lambda p: p.score, reverse=True)
+    ]
+    df = pd.DataFrame(rows)
+
+    best = optimizer.best
+    best_md = (
+        f"**Global optimum:** vocab={best.vocab_size:,} | "
+        f"shrinking_factor={best.shrinking_factor} | score={best.score:.4f} | "
+        f"H₁={best.metrics['h1_bits']} bits | "
+        f"MLL={best.metrics['marginal_log_likelihood']} nats/tok | "
+        f"STR={best.metrics['single_token_retention']:.3f}"
+    ) if best else "No results yet."
+
+    return fig, df, best_md
+
+
+def _make_heatmaps(VS, SF, Z_ll, Z_score) -> plt.Figure:
     plt.close("all")
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4))
-    palette = plt.cm.tab10.colors
-    variants = df["variant"].unique().tolist()
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
 
-    for i, variant in enumerate(variants):
-        sub = (
-            df[df["variant"] == variant][["gen", "h1", "chars_per_token", "capacity_util"]]
-            .groupby("gen")
-            .mean()
-            .reset_index()
-        )
-        c = palette[i % len(palette)]
-        axes[0].plot(sub["gen"], sub["h1"], label=variant, color=c, marker="o", markersize=4)
-        axes[1].plot(sub["gen"], sub["chars_per_token"], label=variant, color=c, marker="o", markersize=4)
-        axes[2].plot(sub["gen"], sub["capacity_util"], label=variant, color=c, marker="o", markersize=4)
+    def _heatmap(ax, Z, title, cmap, fmt):
+        im = ax.imshow(Z, aspect="auto", cmap=cmap, origin="lower",
+                       extent=[VS[0], VS[-1], SF[0], SF[-1]])
+        plt.colorbar(im, ax=ax, label=title)
+        ax.set_xlabel("Vocab Size")
+        ax.set_ylabel("Shrinking Factor")
+        ax.set_title(title)
+        # annotate cells
+        for i in range(Z.shape[0]):
+            for j in range(Z.shape[1]):
+                if not np.isnan(Z[i, j]):
+                    ax.text(
+                        VS[j], SF[i], fmt.format(Z[i, j]),
+                        ha="center", va="center", fontsize=6, color="white",
+                    )
 
-    axes[0].set_title("H₁ Unigram Entropy (bits) ↑")
-    axes[1].set_title("Chars per Token ↑")
-    axes[2].set_title("Capacity Utilization η ↑")
-    for ax in axes:
-        ax.legend(fontsize=7, loc="lower left")
-        ax.set_xlabel("Generation")
-        ax.grid(True, alpha=0.3)
+    _heatmap(ax1, Z_ll,    "Marginal Log-Likelihood (nats/tok) ↑", "viridis", "{:.1f}")
+    _heatmap(ax2, Z_score, "Composite Score ↑",                    "plasma",  "{:.3f}")
+
+    # mark global optimum on score heatmap
+    best_idx = np.unravel_index(np.nanargmax(Z_score), Z_score.shape)
+    ax2.plot(VS[best_idx[1]], SF[best_idx[0]], "r*", markersize=14, label="optimum")
+    ax2.legend(fontsize=8)
+
     plt.tight_layout()
+    return fig
+
+
+# ── Tab 2: Inspect Point ──────────────────────────────────────────────────────
+
+def inspect_point(vocab_size: int, shrinking_factor: float, user_text: str, max_chars: int):
+    corpus  = load_corpus(max_chars=int(max_chars))
+    wrapper = build_unigram(corpus, vocab_size=int(vocab_size),
+                            shrinking_factor=float(shrinking_factor))
+    metrics = compute_metrics(wrapper, corpus)
+    score   = composite_score(metrics)
+
+    ids     = wrapper.encode(user_text)
+    pieces  = [wrapper.piece(i) for i in ids]
+    lps     = [round(wrapper.log_prob(i), 3) for i in ids]
+
+    token_df = pd.DataFrame({
+        "Position":   list(range(len(ids))),
+        "Token ID":   ids,
+        "Piece":      pieces,
+        "Log-Prob":   lps,
+    })
 
     summary = (
-        df.sort_values("score", ascending=False)
-        .groupby("variant")
-        .first()
-        .reset_index()[["variant", "vocab_size", "score", "h1", "chars_per_token", "capacity_util"]]
-        .round(4)
-        .rename(columns={
-            "variant": "Variant", "vocab_size": "Vocab Size",
-            "score": "Score", "h1": "H₁ (bits)",
-            "chars_per_token": "Chars/Token", "capacity_util": "Capacity η",
-        })
+        f"**vocab={wrapper.actual_vocab_size:,} | sf={shrinking_factor} | "
+        f"score={score:.4f}**\n\n"
+        f"H₁={metrics['h1_bits']} bits | "
+        f"chars/tok={metrics['chars_per_token']} | "
+        f"capacity η={metrics['capacity_utilization']} | "
+        f"MLL={metrics['marginal_log_likelihood']} nats/tok | "
+        f"STR={metrics['single_token_retention']:.3f}"
     )
-
-    best = evolver.best
-    hp_str = " | ".join(f"{k}={v}" for k, v in best.wrapper.hyperparams.items()) if best else ""
-    best_summary = (
-        f"**Best:** `{best.wrapper.name}` | vocab={best.wrapper.vocab_size:,} | "
-        f"score={best.score:.4f} | H₁={best.metrics['H1_unigram_bits']} bits | "
-        f"chars/tok={best.metrics['chars_per_token']}"
-        + (f" | {hp_str}" if hp_str else "")
-    ) if best else "No result yet."
-
-    # Lock the language selector now that a run has completed
-    return fig, summary, best_summary, gr.Radio(interactive=False)
-
-
-# ── Tab 2: Comparison ─────────────────────────────────────────────────────────
-
-def compare_tokenizers(user_text: str, vocab_size: int, language: str):
-    lang_code = "zh" if language.startswith("Chinese") else "en"
-    corpus = load_corpus(language=lang_code)
-    # morph-hybrid pre-segments on LaTeX patterns — skip for Chinese
-    builders = {k: v for k, v in VARIANT_BUILDERS.items()
-                if not (lang_code == "zh" and k == "morph-hybrid")}
-    rows = []
-    for name, builder in builders.items():
-        try:
-            w = builder(corpus, vocab_size=int(vocab_size),
-                        **{"language": lang_code} if name in ("unigram", "fsp-unigram") else {})
-            ids = w.encode(user_text)
-            m = compute_entropy_metrics(ids, w.actual_vocab_size, user_text)
-            rows.append({
-                "Variant": name,
-                "Token Count": len(ids),
-                "Chars/Token": m["chars_per_token"],
-                "H₁ (bits)": m["H1_unigram_bits"],
-                "Capacity η": m["capacity_utilization"],
-                "First 20 IDs": str(ids[:20]),
-            })
-        except Exception as e:
-            rows.append({
-                "Variant": name,
-                "Token Count": None,
-                "Chars/Token": None,
-                "H₁ (bits)": None,
-                "Capacity η": None,
-                "First 20 IDs": f"ERROR: {e}",
-            })
-    return pd.DataFrame(rows).sort_values("Token Count", na_position="last")
-
-
-# ── Tab 3: Injector ───────────────────────────────────────────────────────────
-
-def run_inject():
-    if _last_evolver is None or _last_evolver.best is None:
-        return "Run evolution first."
-    path = inject(_last_evolver.best.wrapper)
-    return f"Saved to `{path}/`"
+    return summary, token_df
 
 
 # ── Layout ────────────────────────────────────────────────────────────────────
 
-with gr.Blocks(title="Meta-Token Optimizer") as demo:
+_DEFAULT_VOCAB_STR = ", ".join(str(v) for v in DEFAULT_VOCAB_SIZES)
+_DEFAULT_SF_STR    = ", ".join(str(v) for v in DEFAULT_SHRINKING_FACTORS)
+
+with gr.Blocks(title="Unigram Tokenizer Optimizer") as demo:
     gr.Markdown(
-        "# Meta-Token Optimizer\n"
-        "Evolving tokenizers for maximal information density on scientific corpora."
+        "# Unigram Tokenizer Optimizer\n"
+        "2D grid search over vocab size × pruning rate for the SentencePiece "
+        "Unigram tokenizer on arXiv scientific text."
     )
 
-    lang_selector = gr.Radio(
-        ["English (arXiv)", "Chinese (Wikipedia)"],
-        value="English (arXiv)",
-        label="Corpus Language — fixed for the session once evolution starts",
-    )
-
-    with gr.Tab("Evolution"):
+    with gr.Tab("Grid Search"):
         with gr.Row():
-            gens  = gr.Slider(2, 20, value=12, step=1,   label="Generations")
-            pop   = gr.Slider(4, 16, value=8,  step=1,   label="Population Size")
-            vocab = gr.Slider(8192, 32768, value=16384, step=4096, label="Base Vocab Size")
-        run_btn   = gr.Button("Run Evolution", variant="primary")
-        gr.Markdown("### Entropy Metrics Across Generations")
-        evo_plot  = gr.Plot(format="png")
-        evo_table = gr.DataFrame(label="Best Score per Variant")
-        best_md   = gr.Markdown()
+            vocab_input = gr.Textbox(
+                value=_DEFAULT_VOCAB_STR,
+                label="Vocab sizes (comma-separated)",
+            )
+            sf_input = gr.Textbox(
+                value=_DEFAULT_SF_STR,
+                label="Shrinking factors (comma-separated)",
+            )
+            max_chars_slider = gr.Slider(
+                100_000, 2_000_000, value=1_000_000, step=100_000,
+                label="Corpus size (chars)",
+            )
+        run_btn  = gr.Button("Run Grid Search", variant="primary")
+        gr.Markdown("### Log-Likelihood and Composite Score Heatmaps")
+        grid_plot  = gr.Plot(format="png")
+        grid_table = gr.DataFrame(label="All grid points (sorted by score)")
+        best_md    = gr.Markdown()
         run_btn.click(
-            run_evolution,
-            [gens, pop, vocab, lang_selector],
-            [evo_plot, evo_table, best_md, lang_selector],
+            run_grid,
+            [vocab_input, sf_input, max_chars_slider],
+            [grid_plot, grid_table, best_md],
         )
 
-    with gr.Tab("Token Comparison"):
-        cmp_text = gr.Textbox(
-            value=PROXY_TEXT,
+    with gr.Tab("Inspect Point"):
+        with gr.Row():
+            vs_slider = gr.Slider(1000, 64000, value=16384, step=1000, label="Vocab Size")
+            sf_slider = gr.Slider(0.50, 0.99,  value=0.75,  step=0.01, label="Shrinking Factor")
+            mc_slider = gr.Slider(100_000, 2_000_000, value=1_000_000, step=100_000,
+                                  label="Corpus size (chars)")
+        text_input = gr.Textbox(
+            value=(
+                "The eigenvalue decomposition of the Hessian matrix reveals "
+                "the curvature of the loss landscape near a critical point."
+            ),
             label="Text to tokenize",
-            lines=6,
+            lines=3,
         )
-        cmp_vocab = gr.Slider(8192, 32768, value=16384, step=4096, label="Vocab Size")
-        cmp_btn   = gr.Button("Compare All Variants")
-        cmp_table = gr.DataFrame(label="Token counts per variant")
-        cmp_btn.click(compare_tokenizers, [cmp_text, cmp_vocab, lang_selector], cmp_table)
-
-        # Update default comparison text when language changes
-        lang_selector.change(
-            fn=lambda lang: PROXY_TEXTS["zh" if lang.startswith("Chinese") else "en"],
-            inputs=lang_selector,
-            outputs=cmp_text,
+        inspect_btn  = gr.Button("Tokenize")
+        inspect_md   = gr.Markdown()
+        inspect_table = gr.DataFrame(label="Token breakdown")
+        inspect_btn.click(
+            inspect_point,
+            [vs_slider, sf_slider, text_input, mc_slider],
+            [inspect_md, inspect_table],
         )
-
-    with gr.Tab("Inject Best"):
-        gr.Markdown(
-            "Saves the best tokenizer from the last evolution run to "
-            "`tokenizers/best_tokenizer/` with a provenance manifest."
-        )
-        inj_btn = gr.Button("Inject Best Tokenizer")
-        inj_out = gr.Markdown()
-        inj_btn.click(run_inject, [], inj_out)
 
 
 if __name__ == "__main__":
