@@ -1,0 +1,16 @@
+huggingface_hub
+tokenizers>=0.21
+transformers>=4.49
+torch>=2.6
+sentencepiece
+datasets
+gradio
+langgraph
+langchain
+pandas
+numpy
+matplotlib
+seaborn
+sqlalchemy
+mlflow
+tqdm
