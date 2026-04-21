@@ -59,7 +59,7 @@ def run_evolution(gens: int, pop: int, vocab_size: int):
     axes[1].set_title("Chars per Token ↑")
     axes[2].set_title("Capacity Utilization η ↑")
     for ax in axes:
-        ax.legend(fontsize=7)
+        ax.legend(fontsize=7, loc="lower left")
         ax.set_xlabel("Generation")
         ax.grid(True, alpha=0.3)
     plt.tight_layout()
@@ -123,8 +123,8 @@ with gr.Blocks(title="Meta-Token Optimizer") as demo:
 
     with gr.Tab("Evolution"):
         with gr.Row():
-            gens  = gr.Slider(2, 20, value=6, step=1,    label="Generations")
-            pop   = gr.Slider(4, 16, value=6, step=1,    label="Population Size")
+            gens  = gr.Slider(2, 20, value=12, step=1,   label="Generations")
+            pop   = gr.Slider(4, 16, value=8,  step=1,   label="Population Size")
             vocab = gr.Slider(8192, 32768, value=16384, step=4096, label="Base Vocab Size")
         run_btn  = gr.Button("Run Evolution", variant="primary")
         evo_plot = gr.Plot(label="Entropy Metrics Across Generations")
