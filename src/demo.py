@@ -15,6 +15,7 @@ import matplotlib.pyplot as plt
 import gradio as gr
 
 from src.corpus import load_corpus
+from src.entropy_metrics import compute_entropy_metrics
 from src.evolver import TokenizerEvolver
 from src.injector import inject
 from src.tokenizer_factory import VARIANT_BUILDERS
@@ -95,10 +96,13 @@ def compare_tokenizers(user_text: str, vocab_size: int):
     for name, builder in VARIANT_BUILDERS.items():
         w = builder(corpus, vocab_size=int(vocab_size))
         ids = w.encode(user_text)
+        m = compute_entropy_metrics(ids, w.actual_vocab_size, user_text)
         rows.append({
             "Variant": name,
             "Token Count": len(ids),
-            "Chars/Token": round(len(user_text) / max(len(ids), 1), 3),
+            "Chars/Token": m["chars_per_token"],
+            "H₁ (bits)": m["H1_unigram_bits"],
+            "Capacity η": m["capacity_utilization"],
             "First 20 IDs": str(ids[:20]),
         })
     return pd.DataFrame(rows).sort_values("Token Count")
